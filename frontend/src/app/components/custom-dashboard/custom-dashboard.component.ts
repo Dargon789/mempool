@@ -11,6 +11,7 @@ import { ActiveFilter, FilterMode, GradientMode, toFlags } from '@app/shared/fil
 import { detectWebGL } from '@app/shared/graphs.utils';
 import { Address, AddressTxSummary } from '@interfaces/electrs.interface';
 import { ElectrsApiService } from '@app/services/electrs-api.service';
+import { isMobile } from '@app/shared/common.utils';
 
 interface MempoolBlocksData {
   blocks: number;
@@ -61,7 +62,7 @@ export class CustomDashboardComponent implements OnInit, OnDestroy, AfterViewIni
   incomingGraphHeight: number = 300;
   graphHeight: number = 300;
   webGlEnabled = true;
-  isMobile: boolean = window.innerWidth <= 767.98;
+  isMobile: boolean = isMobile();
 
   widgets;
 
@@ -75,7 +76,7 @@ export class CustomDashboardComponent implements OnInit, OnDestroy, AfterViewIni
   goggleCycle: { index: number, name: string, mode: FilterMode, filters: string[], gradient: GradientMode }[] = [
     { index: 0, name: $localize`:@@dfc3c34e182ea73c5d784ff7c8135f087992dac1:All`, mode: 'and', filters: [], gradient: 'age' },
     { index: 1, name: $localize`Consolidation`, mode: 'and', filters: ['consolidation'], gradient: 'fee' },
-    { index: 2, name: $localize`Coinjoin`, mode: 'and', filters: ['coinjoin'], gradient: 'fee' },
+    { index: 2, name: $localize`Post-Quantum`, mode: 'and', filters: ['post_quantum'], gradient: 'fee' },
     { index: 3, name: $localize`Data`, mode: 'or', filters: ['inscription', 'fake_pubkey', 'fake_scripthash', 'op_return'], gradient: 'fee' },
   ];
   goggleFlags = 0n;
@@ -293,6 +294,10 @@ export class CustomDashboardComponent implements OnInit, OnDestroy, AfterViewIni
     return block.height;
   }
 
+  trackByTxid(index: number, tx: { txid: string }): string {
+    return tx.txid;
+  }
+
   getArrayFromNumber(num: number): number[] {
     return Array.from({ length: num }, (_, i) => i + 1);
   }
@@ -470,6 +475,6 @@ export class CustomDashboardComponent implements OnInit, OnDestroy, AfterViewIni
       this.goggleResolution = 86;
       this.graphHeight = 310;
     }
-    this.isMobile = window.innerWidth <= 767.98;
+    this.isMobile = isMobile();
   }
 }

@@ -1,5 +1,4 @@
 import { Application, Request, Response } from 'express';
-import axios from 'axios';
 import * as bitcoinjs from 'bitcoinjs-lib';
 import config from '../../config';
 import websocketHandler from '../websocket-handler';
@@ -366,26 +365,41 @@ class BitcoinRoutes {
    */
   private async postPsbtCompletion(req: Request, res: Response): Promise<void> {
     res.setHeader('content-type', 'text/plain');
+    if (typeof req.body !== 'string') {
+      handleError(req, res, 400, 'Invalid PSBT format');
+      return;
+    }
+
+    const rawPsbt = req.body.trim();
+    const format: 'hex' | 'base64' | null = rawPsbt.startsWith('cHNidP')
+      ? 'base64'
+      : /^70736274ff/i.test(rawPsbt)
+        ? 'hex'
+        : null;
+
+    if (!format) {
+      handleError(req, res, 400, 'Unable to parse PSBT');
+      return;
+    }
+
+    let psbt: bitcoinjs.Psbt;
+    try {
+      psbt = format === 'base64'
+        ? bitcoinjs.Psbt.fromBase64(rawPsbt)
+        : bitcoinjs.Psbt.fromHex(rawPsbt);
+    } catch {
+      handleError(req, res, 400, 'Unable to parse PSBT');
+      return;
+    }
+
+    if (psbt.data.inputs.length > MAX_PSBT_INPUTS) {
+      handleError(req, res, 400, 'Too many inputs');
+      return;
+    }
+
     const notFoundError = `Couldn't get transaction hex for parent of input`;
     try {
-      let psbt: bitcoinjs.Psbt;
-      let format: 'hex' | 'base64';
       let isModified = false;
-      try {
-        psbt = bitcoinjs.Psbt.fromBase64(req.body);
-        format = 'base64';
-      } catch (e1) {
-        try {
-          psbt = bitcoinjs.Psbt.fromHex(req.body);
-          format = 'hex';
-        } catch (e2) {
-          throw new Error(`Unable to parse PSBT`);
-        }
-      }
-      if (psbt.data.inputs.length > MAX_PSBT_INPUTS) {
-        handleError(req, res, 400, 'Too many inputs');
-        return;
-      }
       for (const [index, input] of psbt.data.inputs.entries()) {
         if (!input.nonWitnessUtxo) {
           // Buffer.from ensures it won't be modified in place by reverse()
@@ -596,12 +610,12 @@ class BitcoinRoutes {
       }
 
       const from = parseInt(req.params.from, 10);
-      if (!req.params.from || from < 0) {
+      if (!req.params.from || isNaN(from) ||  from < 0) {
         handleError(req, res, 400, `Parameter 'from' must be a block height (integer)`);
         return;
       }
       const to = req.params.to === undefined ? await bitcoinApi.$getBlockHeightTip() : parseInt(req.params.to, 10);
-      if (to < 0) {
+      if (isNaN(to) || to < 0) {
         handleError(req, res, 400, `Parameter 'to' must be a block height (integer)`);
         return;
       }
@@ -839,9 +853,7 @@ class BitcoinRoutes {
     }
 
     try {
-      // electrum expects scripthashes in little-endian
-      const electrumScripthash = req.params.scripthash.match(/../g)?.reverse().join('') ?? '';
-      const addressData = await bitcoinApi.$getScriptHash(electrumScripthash);
+      const addressData = await bitcoinApi.$getScriptHash(req.params.scripthash.toLowerCase());
       res.json(addressData);
     } catch (e) {
       if (e instanceof Error && e.message && (e.message.indexOf('too long') > 0 || e.message.indexOf('confirmed status') > 0)) {
@@ -863,13 +875,11 @@ class BitcoinRoutes {
     }
 
     try {
-      // electrum expects scripthashes in little-endian
-      const electrumScripthash = req.params.scripthash.match(/../g)?.reverse().join('') ?? '';
       let lastTxId: string = '';
       if (req.query.after_txid && typeof req.query.after_txid === 'string') {
         lastTxId = req.query.after_txid;
       }
-      const transactions = await bitcoinApi.$getScriptHashTransactions(electrumScripthash, lastTxId);
+      const transactions = await bitcoinApi.$getScriptHashTransactions(req.params.scripthash.toLowerCase(), lastTxId);
       res.json(transactions);
     } catch (e) {
       if (e instanceof Error && e.message && (e.message.indexOf('too long') > 0 || e.message.indexOf('confirmed status') > 0)) {
@@ -891,9 +901,7 @@ class BitcoinRoutes {
     }
 
     try {
-      // electrum expects scripthashes in little-endian
-      const electrumScripthash = req.params.scripthash.match(/../g)?.reverse().join('') ?? '';
-      const addressData = await bitcoinApi.$getScriptHashUtxos(electrumScripthash);
+      const addressData = await bitcoinApi.$getScriptHashUtxos(req.params.scripthash.toLowerCase());
       res.json(addressData);
     } catch (e) {
       if (e instanceof Error && e.message && (e.message.indexOf('too long') > 0 || e.message.indexOf('confirmed status') > 0)) {
@@ -1250,7 +1258,7 @@ class BitcoinRoutes {
       const rawTxs = Common.getTransactionsFromRequest(req);
       const maxfeerate = parseFloat(req.query.maxfeerate as string);
       const maxburnamount = parseFloat(req.query.maxburnamount as string);
-      const result = await bitcoinClient.submitPackage(rawTxs, maxfeerate ?? undefined, maxburnamount ?? undefined);
+      const result = await bitcoinClient.submitPackage(rawTxs, Number.isFinite(maxfeerate) ? maxfeerate : undefined, Number.isFinite(maxburnamount) ? maxburnamount : undefined);
       res.send(result);
     } catch (e: any) {
       handleError(req, res, 400, (e.message && e.code) ? 'submitpackage RPC error: ' + JSON.stringify({ code: e.code })
